@@ -39,6 +39,8 @@ export async function fetchIcsText(
       throw new DisallowedUpstreamUrlError();
     }
 
+    // codeql[js/request-forgery] - url is revalidated against the allowlist
+    // immediately above and again whenever a redirect destination is followed.
     const response = await fetch(url, { redirect: "manual", signal });
     if (REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.get("location");
