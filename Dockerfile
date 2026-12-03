@@ -13,8 +13,7 @@ COPY app/package.json app/package-lock.json app/tsconfig.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 # 3. Copy the rest of the source code and compile
-COPY app/src/server.ts ./src/
-COPY app/src/modules/ ./src/modules/
+COPY app/src/ ./src/
 RUN npm run build
 
 # ==========================================
