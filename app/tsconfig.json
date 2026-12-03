@@ -5,10 +5,11 @@
     "strict": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
+    "rootDir": "./src",
     "outDir": "dist",
     "skipLibCheck": true,
     "types": ["node"],
     "noImplicitAny": true
   },
-  "include": ["server.ts", "modules/**/**.ts"]
+  "include": ["src/server.ts", "src/modules/**/**.ts"]
 }
