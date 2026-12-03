@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # ==========================================
 # STAGE 1: Build Environment
 # ==========================================
@@ -8,7 +10,7 @@ WORKDIR /usr/src/app
 COPY src/package.json src/package-lock.json src/tsconfig.json ./
 
 # 2. Use 'npm ci' for a fast, strict, clean install based on the lockfile
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 # 3. Copy the rest of the source code and compile
 COPY src/server.ts ./
@@ -23,7 +25,7 @@ WORKDIR /usr/src/app
 
 # 1. Copy package files to install ONLY production dependencies
 COPY src/package.json src/package-lock.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
 # 2. Copy ONLY the compiled JavaScript from Stage 1
 COPY --from=build /usr/src/app/dist ./dist
