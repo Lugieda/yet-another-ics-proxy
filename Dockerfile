@@ -7,14 +7,14 @@ FROM node:26-alpine AS build
 WORKDIR /usr/src/app
 
 # 1. Copy ONLY package files to leverage Docker layer caching
-COPY src/package.json src/package-lock.json src/tsconfig.json ./
+COPY app/package.json app/package-lock.json app/tsconfig.json ./
 
 # 2. Use 'npm ci' for a fast, strict, clean install based on the lockfile
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 # 3. Copy the rest of the source code and compile
-COPY src/server.ts ./
-COPY src/modules/ ./modules/
+COPY app/src/server.ts ./src/
+COPY app/src/modules/ ./src/modules/
 RUN npm run build
 
 # ==========================================
@@ -24,7 +24,7 @@ FROM node:26-alpine
 WORKDIR /usr/src/app
 
 # 1. Copy package files to install ONLY production dependencies
-COPY src/package.json src/package-lock.json ./
+COPY app/package.json app/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
 # 2. Copy ONLY the compiled JavaScript from Stage 1

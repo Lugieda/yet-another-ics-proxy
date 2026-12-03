@@ -32,13 +32,15 @@ A simple, lightweight, and stateless ICS proxy that converts Outlook-style ICS f
 
 1. Build the project:
    ```bash
-   npm install
+   cd app
+   npm ci
    npm run build
    ```
 2. Run locally:
    ```bash
-   PORT=3000 ALLOWED_HOSTS=outlook.office365.com npm start
+   npm start
    ```
+   Set `PORT`, `ALLOWED_HOSTS`, and `ENABLE_HTTP` in your environment as needed. For `npm run start:dev`, copy `.env.example` to `.env` in `app/`.
 3. Example request:
    ```bash
    curl "http://localhost:3000/?uri=https://example.com/calendar.ics"
@@ -76,10 +78,10 @@ services:
 
 ## Project structure
 
-- `src/server.ts` — HTTP server bootstrap
-- `src/modules/request-handler.ts` — request routing and proxy logic
-- `src/modules/ics-translator.ts` — ICS translation logic
-- `src/modules/environment.ts` — environment variable parsing and defaults
+- `app/package.json` — application scripts and dependencies
+- `app/src/server.ts` — HTTP server bootstrap
+- `app/src/modules/` — request handling, ICS translation, and environment parsing
+- `app/.env.example` — local environment variable template
 - `Dockerfile` — multi-stage Docker image build
 
 ## Requirements
