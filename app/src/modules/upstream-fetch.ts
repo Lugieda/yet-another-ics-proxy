@@ -1,3 +1,6 @@
+import { request as httpRequest } from "node:http";
+import type { IncomingMessage, RequestOptions } from "node:http";
+import { request as httpsRequest } from "node:https";
 import type { IEnvironment } from "./environment";
 
 const MIB_IN_BYTES = 1024 * 1024;
@@ -19,10 +22,7 @@ export class UpstreamResponseTooLargeError extends Error {
 }
 
 export function isAllowedUpstreamUrl(url: URL, environment: IEnvironment): boolean {
-  const protocolAllowed =
-    url.protocol === "https:" || (environment.ENABLE_HTTP && url.protocol === "http:");
-
-  return protocolAllowed && environment.ALLOWED_HOSTS.includes(url.hostname.toLowerCase());
+  return getAllowedHostname(url, environment) !== undefined;
 }
 
 export async function fetchIcsText(
@@ -35,22 +35,23 @@ export async function fetchIcsText(
   let redirects = 0;
 
   while (true) {
-    if (!isAllowedUpstreamUrl(url, environment)) {
+    const hostname = getAllowedHostname(url, environment);
+    if (!hostname) {
       throw new DisallowedUpstreamUrlError();
     }
 
-    // codeql[js/request-forgery] - url is revalidated against the allowlist
-    // immediately above and again whenever a redirect destination is followed.
-    const response = await fetch(url, { redirect: "manual", signal });
-    if (REDIRECT_STATUSES.has(response.status)) {
-      const location = response.headers.get("location");
+    const response = await requestUpstream(url, hostname, signal);
+    const status = response.statusCode ?? 0;
+    if (REDIRECT_STATUSES.has(status)) {
+      const locationHeader = response.headers.location;
+      const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
       if (!location) {
-        await response.body?.cancel();
+        response.destroy();
         throw new Error("The upstream redirect did not include a Location header.");
       }
 
       if (redirects >= MAX_REDIRECTS) {
-        await response.body?.cancel();
+        response.destroy();
         throw new Error("The upstream exceeded the maximum number of redirects.");
       }
 
@@ -58,11 +59,11 @@ export async function fetchIcsText(
       try {
         destination = new URL(location, url);
       } catch {
-        await response.body?.cancel();
+        response.destroy();
         throw new Error("The upstream returned an invalid redirect destination.");
       }
 
-      await response.body?.cancel();
+      response.destroy();
       if (!isAllowedUpstreamUrl(destination, environment)) {
         throw new DisallowedUpstreamUrlError();
       }
@@ -72,10 +73,10 @@ export async function fetchIcsText(
       continue;
     }
 
-    if (!response.ok) {
-      await response.body?.cancel();
+    if (status < 200 || status >= 300) {
+      response.destroy();
       throw new Error(
-        `Upstream server responded with: ${response.status} ${response.statusText}`,
+        `Upstream server responded with: ${status} ${response.statusMessage ?? ""}`,
       );
     }
 
@@ -83,32 +84,65 @@ export async function fetchIcsText(
   }
 }
 
-async function readResponseText(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) {
-    return "";
+function getAllowedHostname(url: URL, environment: IEnvironment): string | undefined {
+  const protocolAllowed =
+    url.protocol === "https:" || (environment.ENABLE_HTTP && url.protocol === "http:");
+
+  if (!protocolAllowed || url.username || url.password) {
+    return undefined;
   }
 
-  const reader = response.body.getReader();
+  return environment.ALLOWED_HOSTS.find(
+    (hostname) => hostname.toLowerCase() === url.hostname.toLowerCase(),
+  );
+}
+
+function requestUpstream(
+  url: URL,
+  allowedHostname: string,
+  signal: AbortSignal,
+): Promise<IncomingMessage> {
+  const hostname =
+    allowedHostname.startsWith("[") && allowedHostname.endsWith("]")
+      ? allowedHostname.slice(1, -1)
+      : allowedHostname;
+  const options: RequestOptions = {
+    hostname,
+    port: url.port || undefined,
+    path: `${url.pathname}${url.search}`,
+    method: "GET",
+    signal,
+  };
+
+  return new Promise((resolve, reject) => {
+    const request =
+      url.protocol === "https:"
+        ? httpsRequest(options, resolve)
+        : httpRequest(options, resolve);
+
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+async function readResponseText(
+  response: IncomingMessage,
+  maxBytes: number,
+): Promise<string> {
   const decoder = new TextDecoder();
   let bytesRead = 0;
   let text = "";
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        return text + decoder.decode();
-      }
-
-      bytesRead += value.byteLength;
-      if (bytesRead > maxBytes) {
-        await reader.cancel();
-        throw new UpstreamResponseTooLargeError();
-      }
-
-      text += decoder.decode(value, { stream: true });
+  for await (const chunk of response) {
+    const value = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    bytesRead += value.byteLength;
+    if (bytesRead > maxBytes) {
+      response.destroy();
+      throw new UpstreamResponseTooLargeError();
     }
-  } finally {
-    reader.releaseLock();
+
+    text += decoder.decode(value, { stream: true });
   }
+
+  return text + decoder.decode();
 }

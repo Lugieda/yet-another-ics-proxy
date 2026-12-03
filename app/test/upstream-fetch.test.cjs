@@ -15,7 +15,10 @@ function closeServer(server) {
 }
 
 test("bounds upstream fetches and revalidates redirects", async () => {
+  const observedRequests = [];
   const server = createServer((req, res) => {
+    observedRequests.push({ host: req.headers.host, path: req.url });
+
     if (req.url === "/redirect") {
       res.writeHead(302, { Location: "/calendar" });
       res.end();
@@ -70,6 +73,24 @@ test("bounds upstream fetches and revalidates redirects", async () => {
     );
     await assert.rejects(
       fetchIcsText(new URL("/blocked-redirect", origin), environment),
+      DisallowedUpstreamUrlError,
+    );
+    assert.deepEqual(observedRequests.slice(0, 2), [
+      { host: `127.0.0.1:${address.port}`, path: "/redirect" },
+      { host: `127.0.0.1:${address.port}`, path: "/calendar" },
+    ]);
+
+    await fetchIcsText(new URL("/calendar?view=week#fragment", origin), environment);
+    assert.deepEqual(observedRequests[3], {
+      host: `127.0.0.1:${address.port}`,
+      path: "/calendar?view=week",
+    });
+
+    await assert.rejects(
+      fetchIcsText(
+        new URL(`http://user:pass@127.0.0.1:${address.port}/calendar`),
+        environment,
+      ),
       DisallowedUpstreamUrlError,
     );
     await assert.rejects(fetchIcsText(new URL("/loop", origin), environment), /redirects/);
