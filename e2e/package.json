@@ -1,0 +1,11 @@
+{
+  "name": "yet-another-ics-proxy-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^5.0.0"
+  }
+}

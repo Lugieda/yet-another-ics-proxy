@@ -1,7 +1,7 @@
-# CI workflow to build and publish a Docker image to GitHub Container Registry.
+# CI workflow to test and publish a multi-platform Docker image to GHCR.
 name: Docker image build
 
-# Trigger: pushes and pull requests targeting main, plus manual dispatch.
+# Pull requests and manual runs validate images; only main pushes publish.
 on:
   push:
     branches:
@@ -11,25 +11,132 @@ on:
       - main
   workflow_dispatch: {}
 
-# Minimal permissions required: read repo contents and write packages.
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            suffix: amd64
+          - platform: linux/arm64
+            suffix: arm64
 
     steps:
-      # Checkout the repository to access the Dockerfile and context.
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # Buildx enables advanced build features (multi-platform, cache, etc.).
+      - name: Set up Node.js for E2E tests
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install E2E test dependencies
+        run: npm ci --prefix e2e
+
+      - name: Set up QEMU
+        if: matrix.platform == 'linux/arm64'
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # Log in to GHCR using the GITHUB_TOKEN for authentication.
+      - name: Set lowercase repository name
+        run: echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ env.REPO_LC }}
+          tags: |
+            type=sha,format=long
+
+      - name: Set local test image tag
+        run: echo "E2E_IMAGE=yet-another-ics-proxy:e2e-${GITHUB_SHA}-${{ matrix.suffix }}" >> "$GITHUB_ENV"
+
+      - name: Build platform image for testing
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          tags: yet-another-ics-proxy:e2e-${{ github.sha }}-${{ matrix.suffix }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=ics-proxy-${{ matrix.suffix }}
+          cache-to: type=gha,scope=ics-proxy-${{ matrix.suffix }},mode=max
+
+      - name: Run Docker image E2E tests
+        env:
+          DOCKER_PLATFORM: ${{ matrix.platform }}
+        run: DOCKER_IMAGE="$E2E_IMAGE" npm --prefix e2e run test:e2e
+
+      - name: Save tested platform image
+        run: docker save --output image.tar "$E2E_IMAGE"
+
+      - name: Upload tested platform image
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-image-${{ matrix.suffix }}
+          path: image.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Download tested AMD64 image
+        uses: actions/download-artifact@v8
+        with:
+          name: tested-image-amd64
+          path: images/amd64
+
+      - name: Download tested ARM64 image
+        uses: actions/download-artifact@v8
+        with:
+          name: tested-image-arm64
+          path: images/arm64
+
+      - name: Load tested platform images
+        run: |
+          docker load --input images/amd64/image.tar
+          docker load --input images/arm64/image.tar
+
+      - name: Set image repository and immutable tag
+        run: |
+          echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "SHA_TAG=sha-${GITHUB_SHA}" >> "$GITHUB_ENV"
+
+      - name: Extract publish tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ env.REPO_LC }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -37,31 +144,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Convert the repository name to lowercase for consistent image naming.
-      - name: Set lowercase repository name
+      - name: Push tested platform images and manifest
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> ${GITHUB_ENV}
+          image="ghcr.io/${REPO_LC}"
+          docker tag "yet-another-ics-proxy:e2e-${GITHUB_SHA}-amd64" "${image}:${SHA_TAG}-amd64"
+          docker tag "yet-another-ics-proxy:e2e-${GITHUB_SHA}-arm64" "${image}:${SHA_TAG}-arm64"
+          docker push "${image}:${SHA_TAG}-amd64"
+          docker push "${image}:${SHA_TAG}-arm64"
 
-      # Produces image tags and labels based on the git ref and event.
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ env.REPO_LC }}
-          tags: |
-            # Tag PRs with "pr-<number>" (e.g., pr-12)
-            type=ref,event=pr
-            # Tag main branch pushes with "latest"
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      # Builds the image using the repo root Dockerfile and pushes to GHCR.
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              docker buildx imagetools create \
+                --tag "$tag" \
+                "${image}:${SHA_TAG}-amd64" \
+                "${image}:${SHA_TAG}-arm64"
+            fi
+          done <<< "$IMAGE_TAGS"

@@ -51,8 +51,31 @@ A simple, lightweight, and stateless ICS proxy that converts Outlook-style ICS f
 ### Build image
 
 ```bash
-docker build -t yet-another-ics-proxy .
+docker build --platform linux/amd64 -t yet-another-ics-proxy .
 ```
+
+ARM64 alternative:
+
+```bash
+docker build --platform linux/arm64 -t yet-another-ics-proxy .
+```
+
+### Test image
+
+Install the E2E test dependencies, then run the same local-fixture test used by CI against the built image:
+
+```bash
+npm ci --prefix e2e
+DOCKER_PLATFORM=linux/amd64 npm --prefix e2e run test:e2e
+```
+
+To test ARM64 instead, build with `--platform linux/arm64` and run:
+
+```bash
+DOCKER_PLATFORM=linux/arm64 npm --prefix e2e run test:e2e
+```
+
+CI tests both platforms. Pull requests and manual workflow runs test only; a push to `main` publishes the tested multi-platform image with `latest`, per-platform `sha-<full-SHA>-amd64` and `sha-<full-SHA>-arm64` tags, and the multi-platform manifest at `sha-<full-SHA>`. The current pipeline does not attach SBOM or provenance attestations.
 
 ### Run container
 
