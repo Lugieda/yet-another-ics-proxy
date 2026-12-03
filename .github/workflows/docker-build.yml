@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Node.js for E2E tests
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -87,7 +87,7 @@ jobs:
         run: docker save --output image.tar "$E2E_IMAGE"
 
       - name: Upload tested platform image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tested-image-${{ matrix.suffix }}
           path: image.tar
@@ -107,13 +107,13 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Download tested AMD64 image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: tested-image-amd64
           path: images/amd64
 
       - name: Download tested ARM64 image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: tested-image-arm64
           path: images/arm64
