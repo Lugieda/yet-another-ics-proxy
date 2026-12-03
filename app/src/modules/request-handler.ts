@@ -1,9 +1,11 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { icsTranslator } from "./ics-translator";
 import { Environment } from "./environment";
-
-const ALLOWED_HOSTS = Environment.ALLOWED_HOSTS;
-const ENABLE_HTTP = Environment.ENABLE_HTTP;
+import {
+  DisallowedUpstreamUrlError,
+  fetchIcsText,
+  isAllowedUpstreamUrl,
+} from "./upstream-fetch";
 
 export async function requestHandler(
   req: IncomingMessage,
@@ -33,38 +35,16 @@ async function handleProxyRequest(
   }
 
   try {
-    // 1. Sanitize the target URI
     const url = new URL(targetUri);
 
-    const hostname = url.hostname.toLowerCase();
-    const isHttpAllowed = ENABLE_HTTP && url.protocol === "http:";
-    const isHttpsAllowed = url.protocol === "https:";
-    const isHostAllowed = ALLOWED_HOSTS.includes(hostname);
-
-    if (!(isHttpAllowed || isHttpsAllowed) || !isHostAllowed) {
+    if (!isAllowedUpstreamUrl(url, Environment)) {
       console.log(`Forbidden URL: ${url}`);
-      console.dir({
-        isHttpAllowed,
-        isHttpsAllowed,
-        isHostAllowed,
-      });
       return handleForbiddenException(res);
     }
 
-    // 2. Fetch the ICS file from the target URI
     console.log("Fetching URL:", url.toString());
-    const response = await fetch(url);
+    const ics = icsTranslator(await fetchIcsText(url, Environment));
 
-    if (!response.ok) {
-      const msg = `Upstream server responded with: ${response.status} ${response.statusText}`;
-      console.log(msg);
-      return handleInternalServerErrorException(res);
-    }
-
-    // 3. Process and translate the file
-    const ics = icsTranslator(await response.text());
-
-    // 4. Return the translated ICS file to the caller
     res.writeHead(200, {
       "Content-Type": "text/calendar; charset=utf-8",
       "Content-Disposition": 'attachment; filename="calendar.ics"',
@@ -73,6 +53,11 @@ async function handleProxyRequest(
 
     res.end(ics);
   } catch (error) {
+    if (error instanceof DisallowedUpstreamUrlError) {
+      console.log("Rejected a disallowed upstream redirect.");
+      return handleForbiddenException(res);
+    }
+
     console.error("Failed to process ICS URI:", error);
     return handleInternalServerErrorException(res);
   }
