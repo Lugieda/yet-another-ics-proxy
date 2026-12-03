@@ -16,9 +16,14 @@ A simple, lightweight, and stateless ICS proxy that converts Outlook-style ICS f
 
 ## Environment Variables
 
-- `PORT` — port where the proxy listens (default: `3000`)
 - `ALLOWED_HOSTS` — comma-separated list of allowed target hostnames; only requests to these hosts are permitted
 - `ENABLE_HTTP` — set to `true` to allow `http://` URLs; otherwise only `https://` is accepted
+- `UPSTREAM_TIMEOUT_SECONDS` — total time allowed for an upstream request and its redirects (default: `15`)
+- `MAX_RESPONSE_SIZE_MIB` — maximum upstream ICS response size in MiB (default: `10`)
+
+`ALLOWED_HOSTS` must contain at least one valid hostname. Invalid boolean or limit values cause the application to fail at startup. Redirect destinations are checked against the same protocol and host restrictions as the original URL; at most five redirects are followed.
+
+The proxy always listens on port `3000`. When running it in Docker, choose a host port with Docker's port mapping.
 
 ## Endpoints
 
@@ -40,11 +45,13 @@ A simple, lightweight, and stateless ICS proxy that converts Outlook-style ICS f
    ```bash
    npm start
    ```
-   Set `PORT`, `ALLOWED_HOSTS`, and `ENABLE_HTTP` in your environment as needed. For `npm run start:dev`, copy `.env.example` to `.env` in `app/`.
+   Set `ALLOWED_HOSTS`, `ENABLE_HTTP`, `UPSTREAM_TIMEOUT_SECONDS`, and `MAX_RESPONSE_SIZE_MIB` in your environment as needed. For `npm run start:dev`, copy `.env.example` to `.env` in `app/`.
 3. Example request:
    ```bash
    curl "http://localhost:3000/?uri=https://example.com/calendar.ics"
    ```
+
+Run the app tests with `npm test` from the `app/` directory.
 
 ## Docker
 
@@ -93,9 +100,10 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - PORT=3000
       - ALLOWED_HOSTS=outlook.office365.com
       - ENABLE_HTTP=false
+      - UPSTREAM_TIMEOUT_SECONDS=15
+      - MAX_RESPONSE_SIZE_MIB=10
     restart: unless-stopped
 ```
 
